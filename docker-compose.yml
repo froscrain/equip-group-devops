@@ -1,0 +1,98 @@
+services:
+
+  web:
+    image: nginx:alpine
+    container_name: app-nginx
+    ports:
+      - "${NGINX_HOST_PORT}:80"
+    volumes:
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./src/public:/var/www/public:ro
+    depends_on:
+      - app
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: app-php
+    environment:
+      APP_KEY: ${APP_KEY}
+      WRITER_DB_HOST: writer-db
+      WRITER_DB_PORT: 3306
+      WRITER_DB_DATABASE: ${WRITER_DB_DATABASE}
+      WRITER_DB_USERNAME: ${WRITER_DB_USERNAME}
+      WRITER_DB_PASSWORD: ${WRITER_DB_PASSWORD}
+      READER_DB_HOST: reader-db
+      READER_DB_PORT: 3306
+      READER_DB_DATABASE: ${READER_DB_DATABASE}
+      READER_DB_USERNAME: ${READER_DB_USERNAME}
+      READER_DB_PASSWORD: ${READER_DB_PASSWORD}
+      DB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+    depends_on:
+      writer-db:
+        condition: service_healthy
+      reader-db:
+        condition: service_healthy
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  writer-db:
+    image: mariadb:${MARIADB_VERSION}
+    container_name: app-writer-db
+    ports:
+      - "${WRITER_DB_HOST_PORT}:3306"
+    volumes:
+      - writer-db-data:/var/lib/mysql
+      - ./docker/mysql/master.cnf:/etc/mysql/conf.d/master.cnf:ro
+      - ./docker/mysql/init-master.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MARIADB_DATABASE: ${WRITER_DB_DATABASE}
+      MARIADB_USER: ${WRITER_DB_USERNAME}
+      MARIADB_PASSWORD: ${WRITER_DB_PASSWORD}
+    networks:
+      - app-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mariadb-admin", "ping", "-h", "localhost", "-u", "root", "-p${DB_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  reader-db:
+    image: mariadb:${MARIADB_VERSION}
+    container_name: app-reader-db
+    ports:
+      - "${READER_DB_HOST_PORT}:3306"
+    volumes:
+      - reader-db-data:/var/lib/mysql
+      - ./docker/mysql/slave.cnf:/etc/mysql/conf.d/slave.cnf:ro
+      - ./docker/mysql/init-slave.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MARIADB_DATABASE: ${READER_DB_DATABASE}
+      MARIADB_USER: ${READER_DB_USERNAME}
+      MARIADB_PASSWORD: ${READER_DB_PASSWORD}
+    networks:
+      - app-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mariadb-admin", "ping", "-h", "localhost", "-u", "root", "-p${DB_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  writer-db-data:
+    driver: local
+  reader-db-data:
+    driver: local
+
+networks:
+  app-network:
+    driver: bridge
